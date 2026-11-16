@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<TargetFramework>net6.0</TargetFramework>
+		<OutputType>Library</OutputType>
+		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+		<AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+		<Nullable>enable</Nullable>
+		<LangVersion>latest</LangVersion>
+		<RootNamespace>SVS_PCMapActions</RootNamespace>
+		<AssemblyName>SVS_PCMapActions</AssemblyName>
+	</PropertyGroup>
+	<ItemGroup>
+		<EmbeddedResource Include="Assets/ActionsIcon.png" LogicalName="SVS_PCMapActions.ActionsIcon.png" />
+		<EmbeddedResource Include="Assets/ActionsIconHover.png" LogicalName="SVS_PCMapActions.ActionsIconHover.png" />
+	</ItemGroup>
+	<ItemGroup>
+		<PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.784" />
+		<PackageReference Include="IllusionLibs.SamabakeScramble.AllPackages" Version="*" />
+	</ItemGroup>
+</Project>
