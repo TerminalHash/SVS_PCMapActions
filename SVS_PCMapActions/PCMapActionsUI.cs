@@ -1,9 +1,12 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using SV;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Events;
 using UnityEngine.UI;
 
@@ -18,6 +21,7 @@ namespace SVS_PCMapActions
         private GameObject? _button;
         private GameObject? _menu;
         private GameObject? _menuActionButton;
+        private GameObject? _dressButton;
         private GameObject? _tooltip;
         private bool _hoverLabelWarned;
         private CanvasGroup? _menuGroup;
@@ -28,6 +32,10 @@ namespace SVS_PCMapActions
         private float _nextSyncAt;
         private float _lastActionClick;
         private bool _vanillaListenerAdded;
+        private bool _diagDumped;
+        private float _diagAt;
+        private GameObject? _sourceRoot;
+        private readonly List<string> _diagStripped = new List<string>();
 
         public PCMapActionsUI(SimulationUICtrl ui)
         {
@@ -55,6 +63,7 @@ namespace SVS_PCMapActions
                 _nextSyncAt = Time.unscaledTime + 0.25f;
             }
             TickMenuAnimation();
+            if (!_diagDumped) TryDumpDiagnostics();
         }
 
         public void Hide()
@@ -74,6 +83,7 @@ namespace SVS_PCMapActions
             _button = null;
             _menu = null;
             _menuActionButton = null;
+            _dressButton = null;
             _menuGroup = null;
         }
 
@@ -200,6 +210,8 @@ namespace SVS_PCMapActions
 
             GameObject? sourceRoot = FindMenuRoot();
             if (sourceRoot == null) return false;
+            _sourceRoot = sourceRoot;
+            _diagStripped.Clear();
 
             Transform menuParent = _button.transform.parent;
             GameObject clone = UnityEngine.Object.Instantiate(sourceRoot, menuParent, false);
@@ -225,7 +237,7 @@ namespace SVS_PCMapActions
             _menuOpenPos = cloneRect.anchoredPosition;
 
             RemoveAnimators(clone);
-            StripExtraScripts(clone);
+            StripExtraScripts(clone, _diagStripped);
             MakeIndependent(clone);
 
             foreach (CanvasGroup group in clone.GetComponentsInChildren<CanvasGroup>(true))
@@ -306,6 +318,7 @@ namespace SVS_PCMapActions
 
             keep.gameObject.SetActive(true);
             keep.interactable = true;
+            keep.enabled = true;
             // Keep the cloned Sex button's native transition/sprite state so
             // hover matches the vanilla menu row.
             Plugin.Info($"[UI] Action row transition: {keep.transition}.");
@@ -313,14 +326,28 @@ namespace SVS_PCMapActions
             UnityAction onAction = new Action(OnMasturbationClicked);
             keep.onClick.AddListener(onAction);
 
+            // Second row: put the clothes back on. Same visual template, placed
+            // in the next vanilla slot. Cloned before the keep EventTrigger is
+            // added so the dress row does not inherit the masturbation click.
+            CreateDressRow(keep);
+
             // The cloned submenu can contain full-size overlays or other active
             // graphics on top of the command row. Only the kept button may take
             // raycasts; everything else is visual.
             foreach (Graphic graphic in clone.GetComponentsInChildren<Graphic>(true))
             {
                 bool inKeep = graphic.transform == keep.transform ||
-                              graphic.transform.IsChildOf(keep.transform);
+                              graphic.transform.IsChildOf(keep.transform) ||
+                              (_dressButton != null &&
+                               (graphic.transform == _dressButton.transform ||
+                                graphic.transform.IsChildOf(_dressButton.transform)));
                 if (!inKeep) graphic.raycastTarget = false;
+
+                // Il2CppInterop hands out components as base wrappers on some
+                // Windows builds, so type checks can miss a graphic and leave the
+                // menu background disabled. Anything the vanilla menu would show
+                // stays enabled.
+                if (graphic.gameObject.activeInHierarchy) graphic.enabled = true;
             }
             foreach (Image image in keep.GetComponentsInChildren<Image>(true))
             {
@@ -370,12 +397,18 @@ namespace SVS_PCMapActions
                 if (!title.gameObject.activeInHierarchy) continue;
                 if (title.transform == keep.transform || title.transform.IsChildOf(keep.transform))
                     continue;
+                if (_dressButton != null &&
+                    (title.transform == _dressButton.transform || title.transform.IsChildOf(_dressButton.transform)))
+                    continue;
                 title.text = "Actions";
             }
             foreach (Text title in clone.GetComponentsInChildren<Text>(true))
             {
                 if (!title.gameObject.activeInHierarchy) continue;
                 if (title.transform == keep.transform || title.transform.IsChildOf(keep.transform))
+                    continue;
+                if (_dressButton != null &&
+                    (title.transform == _dressButton.transform || title.transform.IsChildOf(_dressButton.transform)))
                     continue;
                 title.text = "Actions";
             }
@@ -397,6 +430,84 @@ namespace SVS_PCMapActions
             _menu = clone;
             Plugin.Info($"[UI] Menu cloned from '{sourceRoot.name}' under '{menuParent.name}'.");
             return true;
+        }
+
+        private void CreateDressRow(Button keep)
+        {
+            try
+            {
+                if (keep.transform.parent == null) return;
+
+                GameObject row = UnityEngine.Object.Instantiate(keep.gameObject, keep.transform.parent, false);
+                row.name = "SVS_PCMapActions_Dress";
+                row.SetActive(true);
+
+                RectTransform rect = row.GetComponent<RectTransform>();
+                RectTransform? slot = null;
+                if (_ui._btnEveryoneComannds != null && _ui._btnEveryoneComannds.Length > 1)
+                    slot = _ui._btnEveryoneComannds[1].GetComponent<RectTransform>();
+                if (slot != null)
+                {
+                    rect.anchorMin = slot.anchorMin;
+                    rect.anchorMax = slot.anchorMax;
+                    rect.pivot = slot.pivot;
+                    rect.sizeDelta = slot.sizeDelta;
+                    rect.anchoredPosition = slot.anchoredPosition;
+                }
+                else
+                {
+                    rect.anchoredPosition += new Vector2(0f, -40f);
+                }
+                rect.localScale = Vector3.one;
+                rect.localRotation = Quaternion.identity;
+
+                Button button = row.GetComponent<Button>();
+                button.onClick = new Button.ButtonClickedEvent();
+                UnityAction onClick = new Action(OnDressClicked);
+                button.onClick.AddListener(onClick);
+                button.interactable = true;
+                button.enabled = true;
+                button.navigation = new Navigation { mode = Navigation.Mode.None };
+
+                EventTrigger trigger = row.AddComponent<EventTrigger>();
+                AddEvent(trigger, EventTriggerType.PointerClick, _ => OnDressClicked());
+                AddEvent(trigger, EventTriggerType.PointerEnter,
+                    _ => row.transform.localScale = Vector3.one * 1.04f);
+                AddEvent(trigger, EventTriggerType.PointerExit,
+                    _ => row.transform.localScale = Vector3.one);
+
+                foreach (Image image in row.GetComponentsInChildren<Image>(true))
+                {
+                    Color color = image.color;
+                    color.a = 1f;
+                    image.color = color;
+                    image.raycastTarget = true;
+                }
+                foreach (TMP_Text text in row.GetComponentsInChildren<TMP_Text>(true))
+                {
+                    Color color = text.color;
+                    color.a = 1f;
+                    text.color = color;
+                    text.enabled = true;
+                }
+                CanvasGroup? group = row.GetComponent<CanvasGroup>();
+                if (group != null)
+                {
+                    group.ignoreParentGroups = true;
+                    group.alpha = 1f;
+                    group.interactable = true;
+                    group.blocksRaycasts = true;
+                }
+
+                SetAllTexts(row, "Put clothes on");
+                row.transform.SetAsLastSibling();
+                _dressButton = row;
+                Plugin.Info("[UI] Put clothes row created.");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Warn($"[UI] Put clothes row failed: {ex.Message}");
+            }
         }
 
         private static void AddEvent(
@@ -540,19 +651,45 @@ namespace SVS_PCMapActions
         // Keep layout/graphics/button components, disable gameplay UI scripts
         // (tooltip, localization, binders, custom button visuals) that would
         // duplicate vanilla behaviour or run every frame.
-        private static void StripExtraScripts(GameObject root)
+        // Match by il2cpp type, not GetType().Name: on some Il2CppInterop builds
+        // the name comes back as "MonoBehaviour" and the string whitelist fails,
+        // which disables every Image on the clone (no menu background).
+        private static void StripExtraScripts(GameObject root, List<string>? disabledLog = null)
         {
             foreach (MonoBehaviour behaviour in root.GetComponentsInChildren<MonoBehaviour>(true))
             {
-                string name = behaviour.GetType().Name;
-                if (name == "Button" || name == "Image" || name == "CanvasGroup" ||
-                    name.Contains("Layout") || name.Contains("Fitter") ||
-                    name.Contains("Mask") || name.Contains("TextMeshPro") ||
-                    name.Contains("TMP") || name.Contains("Graphic") ||
-                    name.Contains("CanvasRenderer"))
-                    continue;
+                if (IsUiInfrastructure(behaviour)) continue;
                 behaviour.enabled = false;
+                disabledLog?.Add($"{Il2CppTypeName(behaviour)} @ {RelPath(behaviour.transform, root.transform)}");
             }
+        }
+
+        private static bool IsUiInfrastructure(MonoBehaviour behaviour)
+        {
+            if (behaviour.TryCast<Graphic>() != null) return true;        // Image, Text, TMP
+            if (behaviour.TryCast<Selectable>() != null) return true;     // Button, Toggle, Slider
+            if (behaviour.TryCast<CanvasGroup>() != null) return true;
+            if (behaviour.TryCast<LayoutGroup>() != null) return true;
+            if (behaviour.TryCast<LayoutElement>() != null) return true;
+            if (behaviour.TryCast<ContentSizeFitter>() != null) return true;
+            if (behaviour.TryCast<AspectRatioFitter>() != null) return true;
+            if (behaviour.TryCast<Mask>() != null) return true;
+            if (behaviour.TryCast<RectMask2D>() != null) return true;
+            if (behaviour.TryCast<CanvasScaler>() != null) return true;
+            if (behaviour.TryCast<GraphicRaycaster>() != null) return true;
+            if (behaviour.TryCast<EventTrigger>() != null) return true;
+            return false;
+        }
+
+        private static string Il2CppTypeName(MonoBehaviour behaviour)
+        {
+            try
+            {
+                string? name = behaviour.GetIl2CppType()?.Name;
+                if (!string.IsNullOrEmpty(name)) return name!;
+            }
+            catch { }
+            return behaviour.GetType().Name;
         }
 
         private static void RemoveAnimators(GameObject root)
@@ -641,7 +778,9 @@ namespace SVS_PCMapActions
 
                 byte[] data = new byte[stream.Length];
                 stream.Read(data, 0, data.Length);
-                Texture2D texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                // Same texture setup as the other SVS plugins: sRGB, no mipmaps.
+                // A linear texture here renders the glow/AA edge washed out to white.
+                Texture2D texture = new Texture2D(2, 2, GraphicsFormat.R8G8B8A8_SRGB, 1, TextureCreationFlags.None);
                 if (!texture.LoadImage(data))
                 {
                     UnityEngine.Object.Destroy(texture);
@@ -663,6 +802,211 @@ namespace SVS_PCMapActions
                 return null;
             }
         }
+
+        // ---- developer diagnostics (Logging / Menu diagnostics) ------------
+
+        private void TryDumpDiagnostics()
+        {
+            if (!Plugin.Diagnostics.Value) return;
+            if (_menu == null || !_menu.activeSelf) return;
+            if (Time.unscaledTime < _diagAt) return;
+            DumpMenuDiagnostics();
+        }
+
+        private void DumpMenuDiagnostics()
+        {
+            _diagDumped = true;
+            if (_menu == null) return;
+            GameObject menu = _menu;
+            try
+            {
+                List<string> lines = new List<string>();
+                void Add(string s) => lines.Add("[Diag] " + s);
+
+                Add("===== menu diagnostics =====");
+                Add($"screen={Screen.width}x{Screen.height} dpi={Screen.dpi:F0} " +
+                    $"culture={CultureInfo.CurrentCulture.Name}/{CultureInfo.CurrentUICulture.Name} " +
+                    $"language={Application.systemLanguage}");
+
+                int commandCount = _ui._btnEveryoneComannds == null ? 0 : _ui._btnEveryoneComannds.Length;
+                Add($"everyone={( _ui._btnEveryone != null ? _ui._btnEveryone.gameObject.name : "null")} commands={commandCount}");
+                for (int i = 0; i < commandCount; i++)
+                {
+                    Button? command = _ui._btnEveryoneComannds![i];
+                    Add($"cmd[{i}]={(command == null ? "null" : command.gameObject.name)} " +
+                        $"active={(command != null && command.gameObject.activeInHierarchy)}");
+                }
+
+                Transform? parent = menu.transform.parent;
+                if (parent != null)
+                    Add($"menuParent='{parent.name}' components=[{JoinComponents(parent.gameObject)}]");
+                else
+                    Add("menuParent=<null>");
+
+                Canvas? canvas = menu.GetComponent<Canvas>();
+                if (canvas != null)
+                    Add($"canvas renderMode={canvas.renderMode} overrideSorting={canvas.overrideSorting} " +
+                        $"sortingOrder={canvas.sortingOrder} scaleFactor={canvas.scaleFactor:F2} " +
+                        $"pixelPerfect={canvas.pixelPerfect}");
+                else
+                    Add("canvas=<none>");
+
+                CanvasScaler? scaler = menu.GetComponent<CanvasScaler>();
+                if (scaler == null) scaler = menu.GetComponentInParent<CanvasScaler>();
+                if (scaler != null)
+                    Add($"scaler mode={scaler.uiScaleMode} ref={scaler.referenceResolution} " +
+                        $"match={scaler.matchWidthOrHeight:F2} scaleFactor={scaler.scaleFactor:F2}");
+                else
+                    Add("scaler=<none>");
+
+                DumpRect("menu", menu.GetComponent<RectTransform>());
+                Transform? background = menu.transform.Find("Image");
+                if (background != null) DumpRect("bg", background.GetComponent<RectTransform>());
+                if (_menuActionButton != null)
+                {
+                    DumpRect("row", _menuActionButton.GetComponent<RectTransform>());
+                    Add($"row button interactable={(_menuActionButton.GetComponent<Button>()?.interactable ?? false)} " +
+                        $"transition={(_menuActionButton.GetComponent<Button>()?.transition.ToString() ?? "null")}");
+                }
+
+                Add($"stripped components: {_diagStripped.Count}");
+                foreach (string entry in _diagStripped) Add("  strip " + entry);
+
+                Add($"source root='{(_sourceRoot != null ? _sourceRoot.name : "null")}' " +
+                    $"active={(_sourceRoot != null && _sourceRoot.activeInHierarchy)}");
+                if (_sourceRoot != null)
+                {
+                    DumpGraphics("SRC", _sourceRoot.transform, _sourceRoot.transform);
+                }
+                Add("clone graphics:");
+                DumpGraphics("CLN", menu.transform, menu.transform);
+
+                foreach (string line in lines) Plugin.Diag(line);
+
+                void DumpRect(string label, RectTransform? rect)
+                {
+                    if (rect == null) { Add($"{label} rect=<null>"); return; }
+                    Vector3[] corners = new Vector3[4];
+                    rect.GetWorldCorners(corners);
+                    Add($"{label} rect anchor=({rect.anchorMin.x:F2},{rect.anchorMin.y:F2})-" +
+                        $"({rect.anchorMax.x:F2},{rect.anchorMax.y:F2}) " +
+                        $"pivot=({rect.pivot.x:F2},{rect.pivot.y:F2}) " +
+                        $"pos=({rect.anchoredPosition.x:F0},{rect.anchoredPosition.y:F0}) " +
+                        $"size=({rect.sizeDelta.x:F0},{rect.sizeDelta.y:F0}) " +
+                        $"actual=({rect.rect.width:F0},{rect.rect.height:F0}) " +
+                        $"scale=({rect.localScale.x:F2},{rect.localScale.y:F2}) " +
+                        $"world=({corners[0].x:F0},{corners[0].y:F0})-({corners[2].x:F0},{corners[2].y:F0})");
+                }
+
+                void DumpGraphics(string tag, Transform root, Transform spaceRoot)
+                {
+                    Graphic[] graphics = root.GetComponentsInChildren<Graphic>(true);
+                    int shown = 0;
+                    foreach (Graphic graphic in graphics)
+                    {
+                        if (graphic == null) continue;
+                        if (shown >= 150)
+                        {
+                            Add($"{tag} ... {graphics.Length - shown} more graphics");
+                            break;
+                        }
+                        shown++;
+                        Add($"{tag} {Describe(graphic, spaceRoot)}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Warn($"[Diag] dump failed: {ex.Message}");
+            }
+        }
+
+        private static string JoinComponents(GameObject target)
+        {
+            List<string> names = new List<string>();
+            foreach (MonoBehaviour behaviour in target.GetComponents<MonoBehaviour>())
+            {
+                if (behaviour == null) continue;
+                names.Add($"{behaviour.GetType().Name}({(behaviour.enabled ? "on" : "off")})");
+            }
+            return string.Join(", ", names);
+        }
+
+        private static string Describe(Graphic graphic, Transform root)
+        {
+            string state = string.Concat(
+                graphic.gameObject.activeSelf ? "A" : "-",
+                graphic.gameObject.activeInHierarchy ? "H" : "-",
+                graphic.enabled ? "E" : "-");
+
+            float canvasAlpha = -1f;
+            try { canvasAlpha = graphic.canvasRenderer.GetAlpha(); } catch { }
+
+            Color color = graphic.color;
+            string sprite = "-";
+            string extra = string.Empty;
+
+            Image? image = graphic.TryCast<Image>();
+            if (image != null)
+            {
+                sprite = image.sprite != null ? image.sprite.name : "null";
+                extra = $" imgType={image.type} preserve={image.preserveAspect}";
+            }
+
+            TMP_Text? text = graphic.TryCast<TMP_Text>();
+            if (text != null)
+            {
+                string fontName = "null";
+                try { if (text.font != null) fontName = text.font.name; } catch { }
+                string value = text.text ?? string.Empty;
+                if (value.Length > 60) value = value.Substring(0, 60) + "...";
+                extra = $" txt='{value}' font={fontName} size={text.fontSize} " +
+                        $"overflow={text.overflowMode}";
+                sprite = "text";
+            }
+
+            string material = "null";
+            try
+            {
+                Material source = graphic.material;
+                if (source != null)
+                {
+                    string shader = "null";
+                    try { if (source.shader != null) shader = source.shader.name; } catch { }
+                    material = $"{source.name}[{shader}]";
+                }
+            }
+            catch { }
+
+            string rect = "?";
+            try
+            {
+                Vector3[] corners = new Vector3[4];
+                graphic.rectTransform.GetWorldCorners(corners);
+                rect = $"({corners[0].x:F0},{corners[0].y:F0})-({corners[2].x:F0},{corners[2].y:F0})";
+            }
+            catch { }
+
+            return $"{RelPath(graphic.transform, root)} :: {graphic.GetType().Name} " +
+                   $"state={state} crAlpha={canvasAlpha:F2} " +
+                   $"color=({color.r:F2},{color.g:F2},{color.b:F2},{color.a:F2}) " +
+                   $"sprite={sprite} mat={material} rect={rect}{extra}";
+        }
+
+        private static string RelPath(Transform target, Transform root)
+        {
+            List<string> parts = new List<string>();
+            Transform? current = target;
+            while (current != null && current != root)
+            {
+                parts.Add(current.name);
+                current = current.parent;
+            }
+            parts.Reverse();
+            return parts.Count == 0 ? "." : string.Join("/", parts);
+        }
+
+        // --------------------------------------------------------------------
 
         private void TickMenuAnimation()
         {
@@ -708,8 +1052,11 @@ namespace SVS_PCMapActions
             if (_menuActionButton != null)
             {
                 SetAllTexts(_menuActionButton,
-                    MasturbationAction.IsActive ? "Stop Masturbation" : "Masturbation");
+                    MasturbationAction.IsActive ? "Stop masturbating" : "Masturbation");
             }
+            // Only offer the restore row when the PC is actually undressed.
+            if (_dressButton != null)
+                _dressButton.SetActive(DressAction.IsPlayerNude());
             _menu.transform.localScale = Vector3.one * 0.96f;
             if (_menuGroup != null) _menuGroup.alpha = 0f;
             RectTransform menuRect = _menu.GetComponent<RectTransform>();
@@ -718,6 +1065,7 @@ namespace SVS_PCMapActions
             _menuAnimating = true;
             _menuClosing = false;
             _menu.SetActive(true);
+            _diagAt = Time.unscaledTime + 0.35f;
             ClearSelection();
             Plugin.Info("[UI] PC actions menu opened.");
         }
@@ -741,6 +1089,16 @@ namespace SVS_PCMapActions
             ClearSelection();
             CloseMenu();
             MasturbationAction.Toggle();
+        }
+
+        private void OnDressClicked()
+        {
+            if (Time.unscaledTime - _lastActionClick < 0.2f) return;
+            _lastActionClick = Time.unscaledTime;
+            Plugin.Info("[UI] Put clothes on clicked.");
+            ClearSelection();
+            CloseMenu();
+            DressAction.PutOnClothes();
         }
 
     }

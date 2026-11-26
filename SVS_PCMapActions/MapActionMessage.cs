@@ -19,35 +19,14 @@ namespace SVS_PCMapActions
         private static float _hideAt;
         private static bool _fontWarned;
 
-        internal static void Show(string line)
+        internal static void Prepare(SimulationScene scene)
         {
-            if (!EnsureCreated()) return;
-            _text!.text = line;
-            _hideAt = Time.unscaledTime + VisibleSeconds;
-            _root!.SetActive(true);
-        }
+            if (_root != null || scene == null) return;
 
-        internal static void Tick()
-        {
-            if (_root == null || !_root.activeSelf) return;
-            if (Time.unscaledTime >= _hideAt) _root.SetActive(false);
-        }
-
-        internal static void Destroy()
-        {
-            if (_root != null) UnityEngine.Object.Destroy(_root);
+            // The canvas is destroyed with the previous scene; its material is
+            // not, so release the stale one before building a new line.
             if (_material != null) UnityEngine.Object.Destroy(_material);
-            _root = null;
-            _text = null;
             _material = null;
-        }
-
-        private static bool EnsureCreated()
-        {
-            if (_root != null) return true;
-
-            SimulationScene? scene = SimulationScene.Instance;
-            if (scene == null) return false;
 
             TMP_FontAsset? font = FindResource<TMP_FontAsset>("tmp_sv_default");
             if (font == null)
@@ -57,7 +36,7 @@ namespace SVS_PCMapActions
                     _fontWarned = true;
                     Plugin.Warn("[UI] TMP font 'tmp_sv_default' was not found; action line disabled.");
                 }
-                return false;
+                return;
             }
 
             GameObject root = new GameObject("SVS_PCMapActions_Message");
@@ -77,16 +56,17 @@ namespace SVS_PCMapActions
             lineObject.transform.SetParent(root.transform, false);
 
             RectTransform rect = lineObject.AddComponent<RectTransform>();
-            rect.anchorMin = new Vector2(0.5f, 0.5f);
-            rect.anchorMax = new Vector2(0.5f, 0.5f);
-            rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition = new Vector2(-540f, 300f);
-            rect.sizeDelta = new Vector2(800f, 200f);
+            // Bottom-left corner, clear of SixthSense's on-screen lines.
+            rect.anchorMin = new Vector2(0f, 0f);
+            rect.anchorMax = new Vector2(0f, 0f);
+            rect.pivot = new Vector2(0f, 0f);
+            rect.anchoredPosition = new Vector2(40f, 40f);
+            rect.sizeDelta = new Vector2(900f, 120f);
 
             TextMeshProUGUI text = lineObject.AddComponent<TextMeshProUGUI>();
             text.font = font;
             text.fontSize = 20f;
-            text.alignment = TextAlignmentOptions.TopLeft;
+            text.alignment = TextAlignmentOptions.BottomLeft;
             text.overflowMode = TextOverflowModes.Overflow;
             text.raycastTarget = false;
             text.color = Color.white;
@@ -106,8 +86,33 @@ namespace SVS_PCMapActions
 
             _root = root;
             _text = text;
-            root.SetActive(false);
-            return true;
+            _hideAt = float.PositiveInfinity;
+            Plugin.Info("[UI] Action line prepared.");
+        }
+
+        internal static void Show(string line)
+        {
+            // Prepare() runs from SimulationScene.Start; if there was no scene
+            // yet, there is nothing to show and the click path stays cheap.
+            if (_root == null || _text == null) return;
+            _text.text = line;
+            _hideAt = Time.unscaledTime + VisibleSeconds;
+            _root.SetActive(true);
+        }
+
+        internal static void Tick()
+        {
+            if (_root == null || !_root.activeSelf) return;
+            if (Time.unscaledTime >= _hideAt) _root.SetActive(false);
+        }
+
+        internal static void Destroy()
+        {
+            if (_root != null) UnityEngine.Object.Destroy(_root);
+            if (_material != null) UnityEngine.Object.Destroy(_material);
+            _root = null;
+            _text = null;
+            _material = null;
         }
 
         private static T? FindResource<T>(string name) where T : UnityEngine.Object

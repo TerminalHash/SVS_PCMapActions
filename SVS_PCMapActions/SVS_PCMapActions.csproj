@@ -14,7 +14,7 @@
 		<EmbeddedResource Include="Assets/ActionsIconHover.png" LogicalName="SVS_PCMapActions.ActionsIconHover.png" />
 	</ItemGroup>
 	<ItemGroup>
-		<PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.784" />
+		<PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.785" />
 		<PackageReference Include="IllusionLibs.SamabakeScramble.AllPackages" Version="*" />
 	</ItemGroup>
 </Project>

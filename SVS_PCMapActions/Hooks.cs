@@ -22,6 +22,14 @@ namespace SVS_PCMapActions
             _harmony = null;
         }
 
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(SimulationScene), nameof(SimulationScene.Start))]
+        private static void SimulationSceneStartPostfix(SimulationScene __instance)
+        {
+            try { MapActionMessage.Prepare(__instance); }
+            catch (Exception ex) { Plugin.Warn($"[UI] Failed to prepare action line: {ex.Message}"); }
+        }
+
         // Start is async (UniTaskVoid): the postfix runs before the UI wiring in
         // <Start>d__32 completes. PCMapActionsLogic waits for the button references
         // and decorates after the vanilla menu is openable.

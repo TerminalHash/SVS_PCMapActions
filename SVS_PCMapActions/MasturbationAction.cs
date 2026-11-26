@@ -100,7 +100,9 @@ namespace SVS_PCMapActions
 
                 if (!Plugin.PassHorny.Value && param.state.State != StateParameter.StateKind.RUT)
                 {
-                    MapActionMessage.Show("* You're not horny enough for masturbating!");
+                    MapActionMessage.Show(
+                        "* You're not horny enough for masturbating!\n" +
+                        "Your mood is: " + MoodName(param.state.State));
                     return;
                 }
 
@@ -158,6 +160,27 @@ namespace SVS_PCMapActions
             }
         }
 
+        // Same mood order as SVS_SixthSense's Resources sprites:
+        // 00_happy, 01_shy, 02_jealous, 03_angry, 04_sad, 05_calm,
+        // 06_horny, 07_serious, 08_tension, 09_normal.
+        private static string MoodName(StateParameter.StateKind kind)
+        {
+            switch (kind)
+            {
+                case StateParameter.StateKind.UPLIFT: return "Happy";
+                case StateParameter.StateKind.SHYNESS: return "Shy";
+                case StateParameter.StateKind.JEALOUSY: return "Jealous";
+                case StateParameter.StateKind.ANGER: return "Angry";
+                case StateParameter.StateKind.DISAPPOINTMENT: return "Sad";
+                case StateParameter.StateKind.PEACEOFMIND: return "Calm";
+                case StateParameter.StateKind.RUT: return "Horny";
+                case StateParameter.StateKind.EARNESTNESS: return "Serious";
+                case StateParameter.StateKind.TENSION: return "Tension";
+                case StateParameter.StateKind.NORMAL: return "Normal";
+                default: return "Unknown";
+            }
+        }
+
         // Same pose selection as SVIdleSetMotion.OnUpdate: chair/desk are exact,
         // otherwise a 50/50 stand-or-floor roll.
         private static int SelectAnimation(BehaviourController bc)
@@ -196,11 +219,14 @@ namespace SVS_PCMapActions
                 if (_bc.NowMapID != _startMap) { Stop(false); return; }
                 if (!SimulationManager.IsPlayerAction(true)) { Stop(false); return; }
 
-                // Vanilla H tasks clear this flag; honour it instead of fighting.
+                // Vanilla SVIdleWait.OnUpdate clears the flag when the idle wait
+                // expires, which is the natural end of the animation.
                 if (!_param.isMasturbation)
                 {
+                    bool natural = Time.unscaledTime - _startedAt >= NaturalEndThreshold();
                     _active = false;
                     RestoreWaitTimes();
+                    if (natural) ApplyReliefMood(_param);
                     ResetState();
                     return;
                 }
@@ -261,6 +287,39 @@ namespace SVS_PCMapActions
                 _bc.WaitIdleTimeMax = _savedWaitMax;
             }
             catch { }
+        }
+
+        // SVIdleWait waits RandomRangeInt(min, max) seconds. Our option can be
+        // clamped back to the vanilla 20-30 s window by SVIdleSetMotion, so use
+        // the smaller of the two and leave a second of slack.
+        private static float NaturalEndThreshold()
+        {
+            int configured = Mathf.Max(1, Plugin.Duration.Value);
+            return Mathf.Max(1f, Mathf.Min(configured, 20) - 1f);
+        }
+
+        // Same stock change the game uses when a condition shifts a mood:
+        // refill the short stock with Happy (UPLIFT) and Calm (PEACEOFMIND) in
+        // equal numbers, then recompute the cached State.
+        private static void ApplyReliefMood(CharactersGameParameter param)
+        {
+            if (!Plugin.ReliefMood.Value) return;
+            try
+            {
+                StateParameter state = param.state;
+                var add = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int>(
+                    (int)StateParameter.StateKind.TOTAL);
+                add[(int)StateParameter.StateKind.UPLIFT] = 5;
+                add[(int)StateParameter.StateKind.PEACEOFMIND] = 5;
+                state.ShortStockCalc(add, 10);
+                state.LongStockCalc();
+                state.GetNowState();
+                Plugin.Info($"[Masturbation] Natural end, mood is now {MoodName(state.State)}.");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Warn($"[Masturbation] Mood change failed: {ex.Message}");
+            }
         }
 
         private static void ResetState()

@@ -1,0 +1,4 @@
+# Vendored BepInEx ConfigurationManager template: nullable-oblivious fields.
+# Suppress its CS8618 warnings here so -warnaserror keeps applying to our code.
+[Properties/ConfigurationManagerAttributes.cs]
+dotnet_diagnostic.CS8618.severity = none

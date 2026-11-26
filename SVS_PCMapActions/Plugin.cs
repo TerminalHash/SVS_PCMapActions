@@ -23,8 +23,10 @@ namespace SVS_PCMapActions
         internal static new ManualLogSource Log = null!;
 
         public static ConfigEntry<bool> VerboseLog = null!;
+        public static ConfigEntry<bool> Diagnostics = null!;
         public static ConfigEntry<bool> PassHorny = null!;
         public static ConfigEntry<int> Duration = null!;
+        public static ConfigEntry<bool> ReliefMood = null!;
 
         public override void Load()
         {
@@ -32,6 +34,14 @@ namespace SVS_PCMapActions
 
             VerboseLog = Config.Bind("Logging", "Debug log", false,
                 "Toggle additional lines for debug purpose.");
+
+            // Developer-only: dumps the cloned menu hierarchy once on the first
+            // open so a remote log shows which graphic lost its sprite/material.
+            // Marked advanced so it stays out of the normal settings list.
+            Diagnostics = Config.Bind("Logging", "Menu diagnostics", false,
+                new ConfigDescription(
+                    "Dump the cloned Actions menu graphics on first open. Developer-only.",
+                    null, new ConfigurationManagerAttributes { IsAdvanced = true }));
 
             PassHorny = Config.Bind("Behavior", "Bypass horny condition for Masturbation", false,
                 "Allow to use Masturbation action without being a horny");
@@ -42,6 +52,10 @@ namespace SVS_PCMapActions
                     "The action still stops on a second click or when the PC moves.",
                     new AcceptableValueRange<int>(5, 3600)));
 
+            ReliefMood = Config.Bind("Behavior", "Change mood after masturbation", true,
+                "When the action ends on its own after the duration, shift the PC's mood to Happy or Calm. " +
+                "Vanilla leaves the mood unchanged.");
+
             // MonoBehaviour types injected at runtime must be registered before
             // AddComponent is used.
             try { ClassInjector.RegisterTypeInIl2Cpp<PCMapActionsLogic>(); }
@@ -50,7 +64,7 @@ namespace SVS_PCMapActions
             try { Hooks.PatchAll(); }
             catch (Exception ex) { Log.LogWarning($"[Hooks] Setup failed: {ex}"); }
 
-            Info($"{PLUGIN_NAME} v{VERSION} loaded.");
+            Log.LogInfo($"{PLUGIN_NAME} v{VERSION} loaded.");
         }
 
         public override bool Unload()
@@ -62,6 +76,11 @@ namespace SVS_PCMapActions
         internal static void Info(string message)
         {
             try { if (VerboseLog.Value) Log.LogInfo(message); } catch { }
+        }
+
+        internal static void Diag(string message)
+        {
+            try { if (Diagnostics.Value) Log.LogInfo(message); } catch { }
         }
 
         internal static void Warn(string message) => Log.LogWarning(message);
